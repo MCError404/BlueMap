@@ -1,0 +1,30 @@
+name: Post BlueMap GIF to Discord
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'  # Runs automatically every 6 hours
+  workflow_dispatch:       # Allows you to trigger it manually to test
+
+jobs:
+  render-and-post:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          pip install playwright pillow requests
+          playwright install chromium
+
+      - name: Capture BlueMap GIF & Post to Discord
+        env:
+          BLUEMAP_URL: ${{ secrets.BLUEMAP_URL }}
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+        run: python capture.py
+        
