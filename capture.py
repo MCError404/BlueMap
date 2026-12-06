@@ -20,7 +20,7 @@ if parts[9] == "free" or float(parts[4]) == 0:
 
 start_angle = float(parts[5])
 frames = []
-num_frames = 48  # 48 frames (7.5° per step) for fluid rotation
+num_frames = 60  # 60 frames * 80ms = smooth 4.8-second full rotation
 
 with sync_playwright() as p:
     browser = p.chromium.launch(
@@ -34,7 +34,6 @@ with sync_playwright() as p:
             "--ignore-gpu-blocklist"
         ]
     )
-    # 640x360 keeps file size lightweight so Discord loads & plays the GIF immediately
     context = browser.new_context(viewport={"width": 640, "height": 360})
 
     context.add_init_script("""
@@ -58,19 +57,22 @@ with sync_playwright() as p:
             display: none !important;
         }
     """)
-    time.sleep(10)  # Let all chunks finish streaming before capturing
+    time.sleep(10)
+
+    # Warm-up camera position so BlueMap finishes any initial easing before frame 0
+    page.evaluate(f"window.location.hash = '{initial_hash}'")
+    time.sleep(1.5)
 
     for i in range(num_frames):
         angle = (start_angle + (i * (2 * math.pi / num_frames))) % (2 * math.pi)
         parts[5] = f"{angle:.4f}"
         new_hash = ":".join(parts)
 
-        # Update hash and wait for 2 browser animation frames so Three.js finishes rendering the new angle
         page.evaluate(f"""() => new Promise(resolve => {{
             window.location.hash = '{new_hash}';
             requestAnimationFrame(() => requestAnimationFrame(resolve));
         }})""")
-        time.sleep(0.35)  # Brief settle time (chunks are already cached from the initial load)
+        time.sleep(0.35)
 
         data_url = page.evaluate("""() => {
             const canvas = document.querySelector('canvas');
@@ -80,8 +82,7 @@ with sync_playwright() as p:
         if data_url:
             img_bytes = base64.b64decode(data_url.split(",")[1])
             img = Image.open(io.BytesIO(img_bytes)).convert("RGB")
-            # Quantize to 256 colors for faster encoding, smaller size, and zero Discord buffer lag
-            frames.append(img.quantize(colors=256, method=Image.Quantize.MEDIANCUT))
+            frames.append(img.quantize(colors=128, method=Image.Quantize.MEDIANCUT))
 
     browser.close()
 
@@ -90,9 +91,9 @@ frames[0].save(
     gif_path,
     save_all=True,
     append_images=frames[1:],
-    duration=50,       # 50ms per frame = smooth 20 FPS (2.4s full rotation)
+    duration=80,       # 80ms per frame = relaxed, steady 4.8s rotation
     loop=0,
-    disposal=2,        # Clears previous frame cleanly to avoid ghosting/stutter
+    disposal=2,
     optimize=True
 )
 
