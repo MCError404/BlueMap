@@ -2,8 +2,8 @@ name: Post BlueMap GIF to Discord
 
 on:
   schedule:
-    - cron: '0 */6 * * *'  # Runs automatically every 6 hours
-  workflow_dispatch:       # Allows you to trigger it manually to test
+    - cron: '*/30 * * * *'  # Runs automatically every 30 minutes
+  workflow_dispatch:        # Allows manual test runs
 
 jobs:
   render-and-post:
@@ -27,4 +27,3 @@ jobs:
           BLUEMAP_URL: ${{ secrets.BLUEMAP_URL }}
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
         run: python capture.py
-        
