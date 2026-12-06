@@ -12,15 +12,11 @@ DISCORD_WEBHOOK = os.environ["DISCORD_WEBHOOK"]
 
 base_url, hash_part = BLUEMAP_URL.split("#")
 parts = hash_part.split(":")
+# parts: [world, x, y, z, distance, yaw, pitch, roll, fov, mode]
 
-# Switch from 'free' cam to 'perspective' orbit around your build
-if parts[9] == "free" or float(parts[4]) == 0:
-    parts[4] = "55"
-    parts[9] = "perspective"
-
-start_angle = float(parts[5])
+start_yaw = float(parts[5])  # Starts at 0.0 (exact direction in your photo)
+num_frames = 60              # 60 frames * 80ms = smooth 4.8s full 360° rotation
 frames = []
-num_frames = 60  # 60 frames * 80ms = smooth 4.8-second full rotation
 
 with sync_playwright() as p:
     browser = p.chromium.launch(
@@ -59,13 +55,13 @@ with sync_playwright() as p:
     """)
     time.sleep(10)
 
-    # Warm-up camera position so BlueMap finishes any initial easing before frame 0
+    # Settle initial camera angle before recording frame 0
     page.evaluate(f"window.location.hash = '{initial_hash}'")
     time.sleep(1.5)
 
     for i in range(num_frames):
-        angle = (start_angle + (i * (2 * math.pi / num_frames))) % (2 * math.pi)
-        parts[5] = f"{angle:.4f}"
+        yaw = (start_yaw + (i * (2 * math.pi / num_frames))) % (2 * math.pi)
+        parts[5] = f"{yaw:.4f}"
         new_hash = ":".join(parts)
 
         page.evaluate(f"""() => new Promise(resolve => {{
@@ -91,7 +87,7 @@ frames[0].save(
     gif_path,
     save_all=True,
     append_images=frames[1:],
-    duration=80,       # 80ms per frame = relaxed, steady 4.8s rotation
+    duration=80,
     loop=0,
     disposal=2,
     optimize=True
