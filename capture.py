@@ -20,7 +20,7 @@ if parts[9] == "free" or float(parts[4]) == 0:
 
 start_angle = float(parts[5])
 frames = []
-num_frames = 24
+num_frames = 48  # 48 frames (7.5° per step) for fluid rotation
 
 with sync_playwright() as p:
     browser = p.chromium.launch(
@@ -34,9 +34,9 @@ with sync_playwright() as p:
             "--ignore-gpu-blocklist"
         ]
     )
-    context = browser.new_context(viewport={"width": 800, "height": 450})
+    # 640x360 keeps file size lightweight so Discord loads & plays the GIF immediately
+    context = browser.new_context(viewport={"width": 640, "height": 360})
 
-    # Keep WebGL drawing buffer intact so canvas.toDataURL() returns the rendered 3D frame
     context.add_init_script("""
         const origGetContext = HTMLCanvasElement.prototype.getContext;
         HTMLCanvasElement.prototype.getContext = function(type, attrs) {
@@ -53,23 +53,25 @@ with sync_playwright() as p:
     page.goto(f"{base_url}#{initial_hash}", wait_until="networkidle")
     page.wait_for_selector("canvas", timeout=20000)
 
-    # Hide all UI elements including the + and - zoom buttons
     page.add_style_tag(content="""
         #app > div:not(#map-container), .control-bar, .compass, .zoom-buttons, .side-menu, .info-box {
             display: none !important;
         }
     """)
-    time.sleep(10)  # Wait for 3D chunks to finish loading
+    time.sleep(10)  # Let all chunks finish streaming before capturing
 
     for i in range(num_frames):
         angle = (start_angle + (i * (2 * math.pi / num_frames))) % (2 * math.pi)
-        parts[5] = f"{angle:.3f}"
+        parts[5] = f"{angle:.4f}"
         new_hash = ":".join(parts)
 
-        page.evaluate(f"window.location.hash = '{new_hash}'")
-        time.sleep(1.0)
+        # Update hash and wait for 2 browser animation frames so Three.js finishes rendering the new angle
+        page.evaluate(f"""() => new Promise(resolve => {{
+            window.location.hash = '{new_hash}';
+            requestAnimationFrame(() => requestAnimationFrame(resolve));
+        }})""")
+        time.sleep(0.35)  # Brief settle time (chunks are already cached from the initial load)
 
-        # Extract the exact WebGL canvas pixels directly
         data_url = page.evaluate("""() => {
             const canvas = document.querySelector('canvas');
             return canvas ? canvas.toDataURL('image/png') : null;
@@ -77,7 +79,9 @@ with sync_playwright() as p:
 
         if data_url:
             img_bytes = base64.b64decode(data_url.split(",")[1])
-            frames.append(Image.open(io.BytesIO(img_bytes)))
+            img = Image.open(io.BytesIO(img_bytes)).convert("RGB")
+            # Quantize to 256 colors for faster encoding, smaller size, and zero Discord buffer lag
+            frames.append(img.quantize(colors=256, method=Image.Quantize.MEDIANCUT))
 
     browser.close()
 
@@ -86,8 +90,9 @@ frames[0].save(
     gif_path,
     save_all=True,
     append_images=frames[1:],
-    duration=120,
+    duration=50,       # 50ms per frame = smooth 20 FPS (2.4s full rotation)
     loop=0,
+    disposal=2,        # Clears previous frame cleanly to avoid ghosting/stutter
     optimize=True
 )
 
