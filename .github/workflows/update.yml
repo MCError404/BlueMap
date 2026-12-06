@@ -5,16 +5,20 @@ on:
     - cron: '*/30 * * * *'
   workflow_dispatch:
 
-permissions:
-  contents: read
-  variables: write
-
 jobs:
   render-and-post:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Restore previous Discord message ID
+        uses: actions/cache/restore@v4
+        with:
+          path: last_message_id.txt
+          key: discord-msg-id-${{ github.run_id }}
+          restore-keys: |
+            discord-msg-id-
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -31,7 +35,11 @@ jobs:
         env:
           BLUEMAP_URL: ${{ secrets.BLUEMAP_URL }}
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
-          LAST_MESSAGE_ID: ${{ vars.LAST_MESSAGE_ID }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
         run: xvfb-run -a --server-args="-screen 0 1280x720x24" python capture.py
+
+      - name: Save new Discord message ID
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: last_message_id.txt
+          key: discord-msg-id-${{ github.run_id }}
