@@ -2,8 +2,8 @@ name: Post BlueMap GIF to Discord
 
 on:
   schedule:
-    - cron: '*/30 * * * *'  # Runs automatically every 30 minutes
-  workflow_dispatch:        # Allows manual test runs
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
 
 jobs:
   render-and-post:
@@ -21,9 +21,10 @@ jobs:
         run: |
           pip install playwright pillow requests
           playwright install chromium
+          playwright install-deps chromium
 
       - name: Capture BlueMap GIF & Post to Discord
         env:
           BLUEMAP_URL: ${{ secrets.BLUEMAP_URL }}
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
-        run: python capture.py
+        run: xvfb-run -a --server-args="-screen 0 1280x720x24" python capture.py
