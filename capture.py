@@ -1,3 +1,5 @@
+import base64
+import io
 import math
 import os
 import time
@@ -22,8 +24,9 @@ num_frames = 24
 
 with sync_playwright() as p:
     browser = p.chromium.launch(
-        headless=True,
+        headless=False,
         args=[
+            "--no-sandbox",
             "--use-gl=angle",
             "--use-angle=swiftshader",
             "--enable-webgl",
@@ -33,7 +36,7 @@ with sync_playwright() as p:
     )
     context = browser.new_context(viewport={"width": 800, "height": 450})
 
-    # Force WebGL to keep the 3D frame in memory so screenshots never grab a cleared black buffer
+    # Keep WebGL drawing buffer intact so canvas.toDataURL() returns the rendered 3D frame
     context.add_init_script("""
         const origGetContext = HTMLCanvasElement.prototype.getContext;
         HTMLCanvasElement.prototype.getContext = function(type, attrs) {
@@ -48,12 +51,15 @@ with sync_playwright() as p:
 
     initial_hash = ":".join(parts)
     page.goto(f"{base_url}#{initial_hash}", wait_until="networkidle")
+    page.wait_for_selector("canvas", timeout=20000)
+
+    # Hide all UI elements including the + and - zoom buttons
     page.add_style_tag(content="""
-        .control-bar, .compass, .zoom-buttons, .side-menu, .info-box, .mobile-controls, .joystick {
+        #app > div:not(#map-container), .control-bar, .compass, .zoom-buttons, .side-menu, .info-box {
             display: none !important;
         }
     """)
-    time.sleep(10)
+    time.sleep(10)  # Wait for 3D chunks to finish loading
 
     for i in range(num_frames):
         angle = (start_angle + (i * (2 * math.pi / num_frames))) % (2 * math.pi)
@@ -61,11 +67,17 @@ with sync_playwright() as p:
         new_hash = ":".join(parts)
 
         page.evaluate(f"window.location.hash = '{new_hash}'")
-        time.sleep(1.2)
+        time.sleep(1.0)
 
-        screenshot_path = f"frame_{i:02d}.png"
-        page.screenshot(path=screenshot_path)
-        frames.append(Image.open(screenshot_path))
+        # Extract the exact WebGL canvas pixels directly
+        data_url = page.evaluate("""() => {
+            const canvas = document.querySelector('canvas');
+            return canvas ? canvas.toDataURL('image/png') : null;
+        }""")
+
+        if data_url:
+            img_bytes = base64.b64decode(data_url.split(",")[1])
+            frames.append(Image.open(io.BytesIO(img_bytes)))
 
     browser.close()
 
