@@ -10,14 +10,16 @@ from playwright.sync_api import sync_playwright
 
 try:
     BLUEMAP_URL = os.environ["BLUEMAP_URL"].strip()
-    DISCORD_WEBHOOK = os.environ["DISCORD_WEBHOOK"].strip()
+    DISCORD_WEBHOOK = os.environ["DISCORD_WEBHOOK"].strip().split("?")[0]
+    LAST_MESSAGE_ID = os.environ.get("LAST_MESSAGE_ID", "none").strip()
+    GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "").strip()
+    GITHUB_REPOSITORY = os.environ.get("GITHUB_REPOSITORY", "").strip()
 
     if "#" not in BLUEMAP_URL:
         raise ValueError(f"BLUEMAP_URL is missing the '#' coordinates part: {BLUEMAP_URL}")
 
     base_url, hash_part = BLUEMAP_URL.split("#", 1)
     parts = hash_part.split(":")
-    # parts: [world, x, y, z, distance, yaw, pitch, roll, fov, mode]
 
     start_yaw = float(parts[5])
     num_frames = 60
@@ -50,7 +52,6 @@ try:
         page = context.new_page()
 
         initial_hash = ":".join(parts)
-        # Use 'domcontentloaded' so continuous tile downloads don't trigger a 30s networkidle timeout
         page.goto(f"{base_url}#{initial_hash}", wait_until="domcontentloaded", timeout=60000)
         page.wait_for_selector("canvas", timeout=30000)
 
@@ -61,7 +62,6 @@ try:
         """)
         time.sleep(10)
 
-        # Settle initial camera angle before recording frame 0
         page.evaluate(f"window.location.hash = '{initial_hash}'")
         time.sleep(1.5)
 
@@ -102,15 +102,35 @@ try:
         optimize=True
     )
 
+    # 1. Delete the previous Discord message if one exists
+    if LAST_MESSAGE_ID and LAST_MESSAGE_ID != "none":
+        del_res = requests.delete(f"{DISCORD_WEBHOOK}/messages/{LAST_MESSAGE_ID}")
+        print("Delete previous message status:", del_res.status_code)
+
+    # 2. Post the new GIF with ?wait=true so Discord returns the new message JSON
     with open(gif_path, "rb") as f:
         response = requests.post(
-            DISCORD_WEBHOOK,
+            f"{DISCORD_WEBHOOK}?wait=true",
             data={"content": "🗺️ **Latest Base Update**"},
             files={"file": ("bluemap_area.gif", f, "image/gif")}
         )
 
-    print("Discord status:", response.status_code)
+    print("Discord post status:", response.status_code)
     response.raise_for_status()
+
+    # 3. Save the new message ID back to GitHub Actions Variable LAST_MESSAGE_ID
+    new_message_id = response.json().get("id")
+    if new_message_id and GITHUB_TOKEN and GITHUB_REPOSITORY:
+        var_url = f"https://github.com{GITHUB_REPOSITORY}/actions/variables/LAST_MESSAGE_ID"
+        var_res = requests.patch(
+            var_url,
+            headers={
+                "Authorization": f"Bearer {GITHUB_TOKEN}",
+                "Accept": "application/vnd.github+json"
+            },
+            json={"name": "LAST_MESSAGE_ID", "value": str(new_message_id)}
+        )
+        print("Saved new LAST_MESSAGE_ID status:", var_res.status_code)
 
 except Exception:
     traceback.print_exc()
