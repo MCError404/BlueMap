@@ -21,12 +21,30 @@ frames = []
 num_frames = 24
 
 with sync_playwright() as p:
-    # Enable WebGL software rendering flags for clean headless frames
     browser = p.chromium.launch(
         headless=True,
-        args=["--use-gl=angle", "--use-angle=swiftshader", "--enable-webgl"]
+        args=[
+            "--use-gl=angle",
+            "--use-angle=swiftshader",
+            "--enable-webgl",
+            "--enable-unsafe-swiftshader",
+            "--ignore-gpu-blocklist"
+        ]
     )
-    page = browser.new_page(viewport={"width": 800, "height": 450})
+    context = browser.new_context(viewport={"width": 800, "height": 450})
+
+    # Force WebGL to keep the 3D frame in memory so screenshots never grab a cleared black buffer
+    context.add_init_script("""
+        const origGetContext = HTMLCanvasElement.prototype.getContext;
+        HTMLCanvasElement.prototype.getContext = function(type, attrs) {
+            if (type === 'webgl' || type === 'webgl2' || type === 'experimental-webgl') {
+                attrs = Object.assign({}, attrs, { preserveDrawingBuffer: true });
+            }
+            return origGetContext.call(this, type, attrs);
+        };
+    """)
+
+    page = context.new_page()
 
     initial_hash = ":".join(parts)
     page.goto(f"{base_url}#{initial_hash}", wait_until="networkidle")
@@ -35,15 +53,13 @@ with sync_playwright() as p:
             display: none !important;
         }
     """)
-    # Give BaoHost plenty of time to stream all initial 3D chunks and textures
-    time.sleep(12)
+    time.sleep(10)
 
     for i in range(num_frames):
         angle = (start_angle + (i * (2 * math.pi / num_frames))) % (2 * math.pi)
         parts[5] = f"{angle:.3f}"
         new_hash = ":".join(parts)
 
-        # Move camera via hash change instead of reloading the page
         page.evaluate(f"window.location.hash = '{new_hash}'")
         time.sleep(1.2)
 
